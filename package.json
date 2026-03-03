@@ -1,0 +1,28 @@
+{
+  "name": "llm-snapshot-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsup --config tsup.config.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.309",
+    "@types/node": "^24.3.0",
+    "esbuild": "^0.27.3",
+    "jsdom": "^26.1.0",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  },
+  "dependencies": {
+    "build": "^0.1.4",
+    "idb": "^8.0.2",
+    "npm": "^11.9.0",
+    "run": "^1.5.0",
+    "zod": "^3.24.2"
+  }
+}

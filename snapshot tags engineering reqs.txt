@@ -1,0 +1,185 @@
+# LLM Snapshot — Tag System Engineering Requirements
+
+## Context
+
+The Chrome extension injects prompts into Claude.ai to create portable `.md` snapshot files from conversations. This spec covers the tag taxonomy system that coordinates between the extension and Cowork (Anthropic's desktop file agent).
+
+---
+
+## Core Decisions
+
+- **Tags are the only taxonomy primitive.** No cognitive mode layer. Three levels max: Domain, Project (optional), freeform tags.
+- **`tags.md` is the source of truth**, shared between the extension and Cowork. Neither modifies the other's data — they both read and write the same file.
+- **Snapshot `.md` files are the authoritative record.** Folder structure is derived. Tag lines inside each snapshot must always stay in sync with folder location.
+- **Cowork handles cleanup** for alpha. Users get simple written instructions to point Cowork at their Snapshots folder periodically.
+
+---
+
+## File Structure
+
+```
+Snapshots/
+  tags.md                          ← shared tag registry
+  product-strategy/
+    llm-snapshot/
+      mvp-validation-2026-02-23.md
+  ai-tools/
+    prompt-engineering-2026-02-20.md
+```
+
+### `tags.md` format
+
+```markdown
+# Snapshot Tags
+
+## Domains
+product-strategy
+ai-tools
+pricing
+ux-research
+
+## Projects
+llm-snapshot
+customer-research
+
+## Tags
+context-management
+taxonomy
+prompt-injection
+mvp
+```
+
+### Snapshot `.md` front matter (required fields)
+
+```markdown
+---
+Title: MVP Validation Discussion
+Date: 2026-02-23
+Domain: product-strategy
+Project: llm-snapshot
+Tags: context-management, mvp, taxonomy
+---
+```
+
+---
+
+## Logic: Tag Resolution at Snapshot Creation
+
+Triggered when user clicks "Create Snapshot" in the extension.
+
+```
+1. CHECK for tags.md in Snapshots folder (via IndexedDB path or File System Access)
+   
+   ├── NOT FOUND
+   │     └── Inject prompt with instruction:
+   │           "No tags exist yet. Assign a Domain (1-3 word hyphenated label),
+   │            optional Project, and up to 3 tags. These will initialize the registry."
+   │
+   └── FOUND
+         └── Read tags.md, extract all Domains / Projects / Tags
+               └── Inject prompt with current lists:
+                     "Existing Domains: [list]. Existing Projects: [list]. Existing Tags: [list].
+                      Reuse from these lists if they fit. Create new entries only if nothing fits."
+
+2. INJECT structured prompt into Claude.ai composer
+   └── Wait for Claude response (existing DOM extraction flow)
+
+3. PARSE response — extract front matter block:
+   Domain, Project (nullable), Tags (array, max 3)
+
+4. SAVE snapshot .md to:
+   Snapshots/[Domain]/[Project if exists]/[title-slug]-[date].md
+
+5. UPDATE tags.md — append any new Domains, Projects, or Tags
+   that don't already exist in the registry
+   (write only new entries; do not remove or reorder existing ones)
+
+6. PERSIST to IndexedDB as before
+```
+
+---
+
+## Edge Cases
+
+| Scenario | Behavior |
+|---|---|
+| tags.md missing on first run | Claude initializes taxonomy; extension creates tags.md on save |
+| Two snapshots created before tags.md updates | Second snapshot may create duplicate tags; Cowork cleanup resolves this; acceptable for alpha |
+| Claude creates a tag already in list with slight variation (e.g. `pricing-model` vs `pricing`) | Cowork consolidation task; document in alpha instructions |
+| Project field absent | Omit from path and front matter; snapshot saves to `Snapshots/[Domain]/[title]-[date].md` |
+| tags.md write fails | Log error, save snapshot anyway, flag in popup UI |
+
+---
+
+## Prompt Injection Template
+
+The prompt injected into Claude.ai should include:
+
+```
+[Existing snapshot prompt for summarization]
+
+After your summary, output a front matter block in this exact format:
+
+---
+Title: [3-6 word descriptive title, hyphenated for filename]
+Date: [YYYY-MM-DD]
+Domain: [1-3 word hyphenated domain label]
+Project: [optional project name, or omit line entirely]
+Tags: [tag1, tag2, tag3 — max 3, hyphenated]
+---
+
+[IF tags.md exists, append:]
+Prefer existing values where they fit:
+Domains: product-strategy, ai-tools, pricing, ...
+Projects: llm-snapshot, customer-research, ...
+Tags: context-management, mvp, ...
+Only introduce new values if none of the above apply.
+```
+
+---
+
+## Cowork Integration (Alpha — No Code Required)
+
+Cowork is used for periodic tag cleanup. No programmatic integration needed.
+
+**User-facing instructions (include in alpha onboarding):**
+
+> To clean up your tag taxonomy, open Cowork and grant it access to your Snapshots folder. Then paste:
+>
+> *"Review all snapshot files in this folder. Consolidate duplicate or near-duplicate tags (e.g. `pricing` and `pricing-model` → `pricing`). Update the Tags line inside each affected snapshot file. Then update tags.md to reflect the canonical tag list."*
+>
+> Cowork will modify both the snapshot front matter and tags.md. Always run this before loading multiple snapshots for synthesis.
+
+**Critical requirement for Cowork cleanup to work correctly:** Cowork must update the `Tags`, `Domain`, and `Project` front matter lines inside each snapshot `.md` file — not just rename folders. If only folders are renamed without updating file contents, the extension will read stale metadata. Make this explicit in the Cowork instructions.
+
+---
+
+## Extension Popup — Tag Navigation
+
+- Primary view: grouped by Domain, then Project within Domain
+- Secondary: flat list sorted by date
+- Search: by title, tag, or date (free text)
+- Tag browser: clicking a tag filters snapshot list to matching entries
+- Checkboxes for multi-select → "Load into Claude" (existing behavior)
+
+---
+
+## Implementation Order
+
+1. **Parse and emit front matter** from snapshot prompt response
+2. **tags.md read on activation** — load before composing prompt injection
+3. **Conditional prompt injection** — with or without existing tag list
+4. **tags.md write on save** — append new entries only
+5. **File path construction** from Domain + Project + title slug + date
+6. **Popup tag navigation** — domain grouping + search
+7. **Alpha docs** — Cowork cleanup instructions
+
+---
+
+## Out of Scope (for now)
+
+- Programmatic Cowork integration or triggering
+- File System Access API folder upload
+- Archivist agent / automated periodic synthesis
+- Login, sync, or cross-device state
+- Conflict resolution for concurrent snapshot creation

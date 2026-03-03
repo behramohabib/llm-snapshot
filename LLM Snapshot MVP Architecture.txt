@@ -1,0 +1,286 @@
+# MVP System Design — Build Handoff Readiness + Guardrails (Claude.ai Browser Extension)
+
+## Verdict: is the current system design enough to hand off?
+**Not yet.** The high-level design is directionally correct, but an implementation agent will either:
+- make arbitrary choices (risking scope creep + wrong validation signals), or
+- get blocked on missing constraints (storage, capture scope, UI boundaries, event semantics).
+
+To hand off safely, expand each section into **explicit guardrails**: what to build, what NOT to build, and the strict boundaries that preserve the experiment’s purpose (short-horizon continuity probe).
+
+This file provides those guardrails in an agent-friendly format.
+
+---
+
+## Product Objective (Non-negotiable)
+**Goal:** validate short-horizon *session continuity* by enabling:
+1) snapshot creation,
+2) later resurfacing in a relevant context,
+3) one-click “load into chat” for fast re-immersion,
+4) measurement of unprompted returns + re-immersion proxies.
+
+**Non-goals (explicitly out of scope for MVP):**
+- Multi-platform support (ChatGPT, Gemini)
+- Cloud sync / accounts / auth
+- Full graph database or relationship detection
+- Full transcript storage guarantees (beyond minimal)
+- Automated agent execution, tool use, or workflow automation
+- Long-horizon “archivist agent” features
+
+**Success signals (what we instrument for):**
+- `unprompted_return_rate`: % users who open related snapshot without being reminded
+- `time_to_first_return`: days from snapshot creation to first open/click
+- `load_to_first_message_latency`: time from “load snapshot” to user sending next substantive prompt
+- Qualitative: “instant re-immersion” interviews + removal threat reaction (secondary)
+
+---
+
+## Architecture Overview (MVP)
+**Runtime:** Chrome Extension (Manifest V3), targeted to Claude.ai only.
+
+**Primary components:**
+- Content Script (Claude DOM observer + UI injection)
+- Background Service Worker (orchestration + storage API access)
+- UI surfaces (side panel or injected drawer + minimal popup)
+- Local Store (IndexedDB)
+- Event Log (local telemetry + export)
+
+---
+
+## STRICT GUARDRAILS (apply everywhere)
+These are the constraints that prevent accidental overbuilding.
+
+### Guardrail A — Scope & Surface
+- Only support **claude.ai** for MVP.
+- Do not design abstractions for “multi-platform” beyond basic interfaces.
+- Any feature not required to produce the success signals above is out of scope.
+
+### Guardrail B — Local-first, No Network
+- Default to **local-only** storage and compute.
+- No cloud services, no remote calls, no accounts.
+- If any optional network dependency is introduced, it must be behind a feature flag and off by default.
+
+### Guardrail C — Minimal State
+- Store **snapshots** as the canonical artifact.
+- Store **only minimal thread context** required to:
+  - populate snapshot preview and
+  - allow user to confirm capture.
+- Do **not** attempt full fidelity transcript capture for MVP unless strictly necessary to make snapshots viable.
+
+### Guardrail D — Minimal “Intelligence”
+- Matching: start with **heuristics** (keywords + recency + thread title).
+- Embeddings are optional and deferred unless heuristics clearly fail.
+- “Relationship detection” / “graph” work is out of scope for MVP.
+
+### Guardrail E — Human-in-the-loop Capture
+- Capture must be either:
+  - user-triggered, or
+  - automatic suggestion with **explicit confirmation**.
+- No silent capture by default (privacy + trust + false positives).
+
+### Guardrail F — Explicit Deletion & Transparency
+- Always show: “Stored on this device.”
+- Provide:
+  - delete snapshot
+  - delete thread data
+  - delete all
+- These actions must be accessible in ≤2 clicks.
+
+---
+
+## Component Requirements + Guardrails
+
+### 1) Content Script (Claude Page Integration)
+**Responsibilities (MVP):**
+- Detect current thread identity (best-effort):
+  - title (if available), URL path, and internal IDs if present
+- Extract recent messages from DOM (best-effort, not perfect)
+- Inject minimal UI:
+  - “Create Snapshot” button
+  - “Related Snapshots” card(s) container
+- Provide “Load snapshot into chat” action via input injection
+
+**Guardrails:**
+- Do not attempt to reverse-engineer private APIs unless trivial.
+- DOM parsing must tolerate Claude UI changes:
+  - implement selectors in one module
+  - fail gracefully (show “Unable to read messages”)
+- No background scraping across sites.
+
+**Interfaces (must exist):**
+- `getThreadContext(): ThreadContext`
+- `getRecentMessages(limitN): Message[]`
+- `injectSnapshotUI()`
+- `injectIntoComposer(text: string)`
+
+---
+
+### 2) Background Service Worker (Orchestration)
+**Responsibilities (MVP):**
+- Receives requests from content script (create snapshot, query related, log events)
+- Validates payload shapes (strict schema)
+- Writes/reads from IndexedDB
+- Computes related snapshot ranking (heuristics)
+- Returns results to content script for display
+
+**Guardrails:**
+- No long-running compute (service worker constraints).
+- Keep logic deterministic and testable (pure functions for ranking).
+- No cross-device syncing.
+
+**Interfaces (must exist):**
+- `createSnapshot(input: SnapshotCreateInput): SnapshotRecord`
+- `listRelatedSnapshots(context: ThreadContext): SnapshotCard[]`
+- `logEvent(event: TelemetryEvent): void`
+- `exportData(): {snapshots, events}`
+
+---
+
+### 3) UI Surfaces (Injected Drawer + Optional Popup)
+**Responsibilities (MVP):**
+- Snapshot creation flow:
+  - preview markdown
+  - allow light edit (title, topics, notes)
+  - confirm save
+- Snapshot browsing:
+  - recent snapshots list
+  - open snapshot view
+- Snapshot cards:
+  - show top 1–3 related
+  - allow “Load into chat”
+
+**Guardrails:**
+- No complex editor features (no rich text).
+- Keep snapshot editing minimal: single textarea for markdown + small metadata fields.
+
+---
+
+### 4) Storage Layer (IndexedDB)
+**MVP tables (minimum):**
+- `snapshots`
+  - `snapshot_id` (string, primary)
+  - `created_at` (iso string)
+  - `thread_key` (string, best-effort local identifier)
+  - `title` (string)
+  - `topics` (string[])
+  - `snapshot_markdown` (string)
+  - `extracted_keywords` (string[]) — optional, derived
+- `thread_windows` (optional, minimal)
+  - `thread_key`
+  - `captured_at`
+  - `messages` (Message[]) — store only last N
+- `events`
+  - `event_id`
+  - `ts`
+  - `type`
+  - `snapshot_id?`
+  - `thread_key?`
+  - `properties` (json)
+
+**Guardrails:**
+- Encrypting local data is not required for MVP, but deletion is.
+- Do not store entire histories by default.
+- Keep schema versioning minimal but present (schema_version int).
+
+---
+
+### 5) Matching / Retrieval Logic (Heuristic First)
+**MVP ranking signals (simple + explicit):**
+- **Recency**: prefer recent snapshots
+- **Thread match**: exact thread_key match boosts heavily
+- **Title overlap**: thread title words overlapping snapshot title/topics
+- **Keyword overlap**: extracted keywords from snapshot vs current message window
+
+**Guardrails:**
+- Do not introduce embeddings unless:
+  - heuristic match yields empty or irrelevant results in internal testing
+- Do not attempt multi-hop graph traversal.
+
+**Required output:**
+- Return max **3** snapshot cards.
+
+---
+
+### 6) Load-Into-Chat Injection (Re-immersion)
+**MVP behavior:**
+- Insert text into Claude composer:
+  - short header instruction
+  - snapshot markdown
+  - optional: “Continue from Open Questions / Next Actions”
+
+**Guardrails:**
+- No auto-send.
+- Must be user-initiated click.
+
+---
+
+### 7) Telemetry / Measurement (Local)
+**Event taxonomy (must implement):**
+- `snapshot_created`
+- `snapshot_opened`
+- `related_shown`
+- `related_clicked`
+- `snapshot_loaded_into_chat`
+- `snapshot_deleted`
+- `export_triggered`
+
+**Guardrails:**
+- Store locally only.
+- Provide export to JSON/CSV for analysis.
+- No remote analytics SDK.
+
+---
+
+## Build Slices (Agent Planning Guardrails)
+
+### Slice 1 — Minimum viable continuity loop (must ship first)
+- Inject “Create snapshot”
+- Capture minimal thread context + messages
+- Save snapshot markdown
+- Show “Recent snapshots” list
+- Open snapshot view
+- Export events
+
+### Slice 2 — Related resurfacing + load into chat (core validation loop)
+- Compute related snapshots from current thread context
+- Show top 1–3 cards
+- Load snapshot into composer
+- Instrument click + load events
+
+### Slice 3 — Quality + resilience (only after loop works)
+- Better selectors + fallback modes
+- Minimal thread window storage (optional)
+- Improved heuristic ranking
+- UX polish (not feature expansion)
+
+---
+
+## “Stop Conditions” (prevent overbuilding)
+If the agent is about to implement any of the following, STOP and confirm the need:
+- embeddings generation
+- cloud sync / accounts
+- multi-platform abstractions
+- full transcript archival
+- graph relationship detection
+- automatic silent capture
+
+These are not required to validate the MVP hypothesis.
+
+---
+
+## Open Questions (allowed, but must not block MVP)
+- Exact DOM selectors for Claude messages (implementation detail)
+- Best thread_key derivation strategy (URL + title + local hash)
+- Optimal N for message window (start with N=20)
+- Whether thread_windows table is needed at all (start without)
+
+---
+
+## Definition of Done (MVP)
+MVP is complete when:
+1) A user can create and save a snapshot on Claude.ai
+2) Later, in a relevant context, the extension shows a related snapshot card
+3) One click loads the snapshot into the chat composer
+4) Event log records the full loop and can be exported
+5) User can delete snapshots + wipe all stored data
+
+---

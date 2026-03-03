@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "LLM Snapshot MVP",
+  "version": "0.1.0",
+  "description": "Local-first Claude.ai snapshot continuity extension.",
+  "permissions": ["storage", "downloads"],
+  "host_permissions": ["https://claude.ai/*"],
+  "background": {
+    "service_worker": "dist/background.js"
+    
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://claude.ai/*"],
+      "js": ["dist/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "LLM Snapshot MVP",
+    "default_popup": "popup.html"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["styles/content.css"],
+      "matches": ["https://claude.ai/*"]
+    }
+  ]
+}

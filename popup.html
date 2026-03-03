@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LLM Snapshot</title>
+    <style>
+      * { box-sizing: border-box; }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        margin: 0;
+        width: 360px;
+        max-height: 560px;
+        overflow-y: auto;
+        color: #1a1a1a;
+        background: #fff;
+      }
+
+      .header {
+        padding: 12px 16px 10px;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .header h1 { margin: 0; font-size: 14px; font-weight: 600; }
+      .header .count { font-size: 12px; color: #888; }
+
+      .toolbar {
+        padding: 8px 16px;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #fafafa;
+      }
+      .load-btn {
+        padding: 6px 14px;
+        border-radius: 6px;
+        border: none;
+        background: #5f3fce;
+        color: #fff;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .load-btn:disabled { background: #ccc; cursor: not-allowed; }
+      .load-btn:not(:disabled):hover { background: #4e31b0; }
+      .selection-info { font-size: 11px; color: #888; line-height: 1.4; }
+      .warn { color: #c45f00; }
+
+      .group { padding: 6px 16px 2px; }
+      .group-label {
+        font-size: 10px;
+        font-weight: 700;
+        color: #aaa;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        padding: 6px 0 4px;
+        border-top: 1px solid #f0f0f0;
+      }
+      .group:first-child .group-label { border-top: none; }
+      .project-label {
+        font-size: 11px;
+        font-weight: 600;
+        color: #bbb;
+        padding: 4px 0 2px 8px;
+        border-left: 2px solid #eee;
+        margin: 4px 0 2px;
+      }
+
+      .snapshot-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 7px 0;
+        border-bottom: 1px solid #f5f5f5;
+        cursor: pointer;
+      }
+      .snapshot-item:last-child { border-bottom: none; }
+      .snapshot-item input[type="checkbox"] {
+        margin-top: 2px;
+        flex-shrink: 0;
+        cursor: pointer;
+        accent-color: #5f3fce;
+      }
+      .snapshot-label { flex: 1; cursor: pointer; }
+      .snapshot-title {
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.35;
+        color: #1a1a1a;
+      }
+      .snapshot-meta {
+        font-size: 11px;
+        color: #999;
+        margin-top: 2px;
+      }
+
+      .empty {
+        padding: 32px 20px;
+        text-align: center;
+        color: #888;
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      .empty strong { color: #555; }
+
+      .tabs {
+        display: flex;
+        border-bottom: 1px solid #eee;
+      }
+      .tab-btn {
+        flex: 1;
+        padding: 8px 0;
+        background: none;
+        border: none;
+        border-bottom: 2px solid transparent;
+        font-size: 12px;
+        font-weight: 500;
+        color: #999;
+        cursor: pointer;
+        margin-bottom: -1px;
+      }
+      .tab-btn.active { color: #5f3fce; border-bottom-color: #5f3fce; }
+      .tab-btn:hover:not(.active) { color: #555; }
+
+      .settings-section { padding: 8px 16px 2px; }
+      .settings-section-label {
+        font-size: 10px;
+        font-weight: 700;
+        color: #aaa;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        padding: 4px 0 6px;
+        border-top: 1px solid #f0f0f0;
+      }
+      .settings-section:first-child .settings-section-label { border-top: none; }
+      .tag-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 3px 0;
+        font-size: 12px;
+        color: #333;
+      }
+      .delete-btn {
+        background: none;
+        border: none;
+        color: #ccc;
+        cursor: pointer;
+        font-size: 15px;
+        padding: 0 2px;
+        line-height: 1;
+        flex-shrink: 0;
+      }
+      .delete-btn:hover { color: #e44; }
+      .settings-note {
+        padding: 12px 16px;
+        font-size: 11px;
+        color: #bbb;
+        line-height: 1.5;
+        border-top: 1px solid #f0f0f0;
+        margin-top: 6px;
+      }
+      .import-btn {
+        padding: 5px 12px;
+        border-radius: 5px;
+        border: 1px solid #ddd;
+        background: #f5f5f5;
+        color: #444;
+        font-size: 12px;
+        cursor: pointer;
+        margin: 4px 0 6px;
+      }
+      .import-btn:hover { background: #ececec; }
+      .import-status { font-size: 11px; color: #999; min-height: 14px; }
+      .import-status--ok { color: #2a7d4f; }
+      .import-status--warn { color: #c45f00; }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <h1>LLM Snapshot</h1>
+      <span class="count" id="total-count"></span>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" id="tab-snapshots">Snapshots</button>
+      <button class="tab-btn" id="tab-settings">Settings</button>
+    </div>
+    <div id="toolbar" class="toolbar">
+      <button class="load-btn" id="load-btn" disabled>Load into Claude</button>
+      <span class="selection-info" id="selection-info"></span>
+    </div>
+    <div id="snapshot-list"></div>
+    <div id="settings-panel" style="display:none"></div>
+    <script src="dist/popup.js"></script>
+  </body>
+</html>

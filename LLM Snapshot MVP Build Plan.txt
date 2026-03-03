@@ -1,0 +1,313 @@
+# MVP Build Plan — Sequencing, Tight Component Bounds, and Unit Tests (Claude.ai Browser Extension)
+
+## Purpose
+Ship the smallest browser-extension MVP that validates **short-horizon session continuity**:
+- Create snapshot
+- Resurface snapshot later
+- One-click load into chat
+- Instrument behavior locally
+
+**Strict non-goals:** multi-platform, cloud sync, embeddings, graph traversal, full transcript archival, silent capture by default.
+
+---
+
+# Sequencing Plan (Phases)
+
+## Phase 0 — Foundations (0.5–1 day)
+### Objective
+Set up a buildable, testable extension skeleton with strict module boundaries.
+
+### Deliverables
+- Manifest V3 scaffold
+- Content script loads on `claude.ai/*`
+- Background service worker responds to a ping
+- IndexedDB wrapper module (stubbed)
+- Telemetry module (stubbed)
+
+### Tight bounds
+- No DOM parsing yet
+- No UI injection yet
+- No storage writes beyond a basic health record
+
+### Unit tests (Phase 0)
+- `manifest.test`: validates required permissions and matches (`host_permissions` includes claude.ai only)
+- `schema.test`: validates TypeScript types / JSON schemas compile
+- `background_ping.test`: background responds to `PING -> PONG` message
+
+---
+
+## Phase 1 — Snapshot Creation Loop (must ship first)
+### Objective
+User can create and save a snapshot from the current Claude thread.
+
+### Components and bounds
+
+#### 1) Content Script: Thread context + message window extraction
+**Responsibilities**
+- Best-effort `ThreadContext`:
+  - `thread_key` (derived hash from URL path + title if available)
+  - `page_url`
+  - `thread_title` (optional)
+  - `captured_at`
+- Best-effort `MessageWindow`:
+  - last N messages (start N=20)
+  - each message: `{role, text, ts?}` (ts optional)
+
+**Bounds**
+- Do not call any private Claude APIs
+- DOM parsing must be isolated in `selectors.ts` and fail gracefully:
+  - if extraction fails, return empty messages + clear error
+
+#### 2) UI: Minimal “Create Snapshot” affordance
+**Responsibilities**
+- Inject a single button “Create snapshot”
+- On click: show a minimal modal/drawer with:
+  - auto-generated snapshot markdown preview
+  - editable title + topics (optional) OR a single markdown textarea (simpler)
+  - Save / Cancel
+
+**Bounds**
+- No rich-text editor
+- No multi-step onboarding
+- No auto-capture
+
+#### 3) Background: createSnapshot + storage write
+**Responsibilities**
+- Validate payload shape (strict schema)
+- Generate `snapshot_id`
+- Generate snapshot markdown (template function)
+- Persist to IndexedDB:
+  - `snapshots` table
+  - log `snapshot_created` event
+
+**Bounds**
+- Do not store full transcript beyond last N messages unless required for preview
+- Store snapshot markdown as canonical artifact
+
+#### 4) Storage: IndexedDB minimal tables
+**Tables**
+- `snapshots`: id, created_at, thread_key, title, topics[], markdown, keywords[] (optional derived)
+- `events`: event_id, ts, type, snapshot_id?, thread_key?, properties
+
+**Bounds**
+- No encryption required for MVP, but deletion required later
+- No schema migration complexity beyond `schema_version = 1`
+
+### Definition of done (Phase 1)
+- Button appears on claude.ai
+- Clicking creates a preview and saves snapshot locally
+- User can open extension popup and see “Recent snapshots” list (optional but recommended)
+- Event log records snapshot creation
+
+### Unit tests (Phase 1)
+**Pure function tests (fast, reliable)**
+- `thread_key.test`: given URL + title variants -> stable deterministic key
+- `snapshot_template.test`:
+  - required frontmatter fields appear
+  - reading_time stays within target range (basic check: length heuristics)
+  - sections appear in correct order
+- `schema_validation.test`: invalid payloads are rejected (missing thread_key, empty markdown)
+- `keywords_extract.test` (optional): keyword extraction deterministic and bounded (max K terms)
+
+**Storage tests**
+- `db_snapshots_crud.test`: create + list + read snapshot
+- `db_events_append.test`: events append, timestamps exist
+
+**DOM extraction tests**
+- Provide fixture HTML snapshots (static) and test selectors:
+  - `extract_messages.test`: returns correct roles/texts on fixture
+  - `extract_thread_title.test`: returns title on fixture
+> Note: DOM tests should be tolerant and not brittle—test fallback behavior too.
+
+---
+
+## Phase 2 — Resurfacing + Load Into Chat (core validation loop)
+### Objective
+When user revisits a relevant context, show top related snapshot cards and allow one-click load into composer.
+
+### Components and bounds
+
+#### 1) Content Script: “Related Snapshots” container + injection
+**Responsibilities**
+- On page load + on thread change (best-effort):
+  - request related snapshots from background
+  - render 1–3 cards (title/date/topics)
+- On “Load into chat” click:
+  - inject markdown into Claude composer input box
+  - DO NOT auto-send
+
+**Bounds**
+- Only show max 3 cards
+- Must be dismissible (X) to reduce annoyance
+- No proactive popup spam; default to subtle inline card area
+
+#### 2) Background: listRelatedSnapshots() heuristic ranking
+**Inputs**
+- `ThreadContext` + (optional) `MessageWindow` (last N messages)
+
+**Heuristic ranking signals (strictly bounded)**
+- Exact thread_key match (highest weight)
+- Recency (time decay)
+- Title/topic token overlap (simple)
+- MessageWindow keyword overlap (optional)
+
+**Bounds**
+- No embeddings
+- No graph traversal
+- Deterministic ranking; no randomness
+
+#### 3) Telemetry: return loop events
+Log events:
+- `related_shown` (with count)
+- `related_clicked` (snapshot_id)
+- `snapshot_loaded_into_chat`
+
+**Bounds**
+- Local only
+- No remote analytics
+
+### Definition of done (Phase 2)
+- Related cards appear sometimes (even if only by thread_key match)
+- Clicking card injects snapshot into composer
+- Events capture the loop end-to-end
+
+### Unit tests (Phase 2)
+**Ranking tests (pure)**
+- `ranker_thread_match.test`: exact thread matches rank above non-matches
+- `ranker_recency.test`: newer snapshots rank above older all else equal
+- `ranker_overlap.test`: overlap increases score (bounded)
+- `ranker_max3.test`: returns ≤ 3 cards always
+
+**Injection tests**
+- `composer_injection.test` using DOM fixture:
+  - injects text into expected input element
+  - preserves existing text if desired (choose one behavior and test it)
+  - does not trigger submit event
+
+**Telemetry tests**
+- `events_return_loop.test`: related_shown -> related_clicked -> loaded gets recorded with snapshot_id linkage
+
+---
+
+## Phase 3 — Deletion, Export, and Trust (required before real user tests)
+### Objective
+Make privacy and analysis easy: delete data, export logs, clearly local-first.
+
+### Components and bounds
+
+#### 1) UI: Settings panel (simple)
+**Responsibilities**
+- Show:
+  - “Stored on this device”
+  - snapshots count
+  - events count
+- Actions:
+  - delete one snapshot
+  - delete all snapshots
+  - wipe all data
+  - export data (JSON + optional CSV)
+
+**Bounds**
+- No accounts, no cloud backup
+- No “share” flows beyond export file download
+
+#### 2) Background: data management APIs
+- `deleteSnapshot(snapshot_id)`
+- `wipeAllData()`
+- `exportData()` -> `{snapshots, events}`
+
+### Definition of done (Phase 3)
+- User can wipe everything in ≤2 clicks
+- Export produces a file usable for analysis
+
+### Unit tests (Phase 3)
+- `delete_snapshot.test`: snapshot removed; related ranking excludes it
+- `wipe_all.test`: snapshots + events cleared
+- `export_shape.test`: export includes required fields, stable schema
+
+---
+
+## Phase 4 — Resilience + Minimal UX polish (only after loop works)
+### Objective
+Reduce brittleness without expanding scope.
+
+### Allowed improvements
+- More robust DOM selector fallbacks
+- Better thread change detection (SPA navigation)
+- Slightly better card placement
+- Optional: store minimal `thread_window` for preview fidelity
+
+### Explicitly forbidden (still)
+- embeddings, cloud sync, multi-platform, graph features, silent capture
+
+### Unit tests (Phase 4)
+- `selectors_fallback.test`: if primary selector fails, fallback works or returns empty with error
+- `spa_navigation.test` (light): simulated URL change triggers re-query of related snapshots
+
+---
+
+# Component Contracts (Agent Guardrails)
+
+## Data Types (strict; do not expand casually)
+### ThreadContext
+- `thread_key: string`
+- `page_url: string`
+- `thread_title?: string`
+- `captured_at: string` (ISO)
+
+### Message
+- `role: "user" | "assistant" | "unknown"`
+- `text: string`
+
+### SnapshotRecord
+- `snapshot_id: string`
+- `created_at: string`
+- `thread_key: string`
+- `title: string`
+- `topics: string[]`
+- `snapshot_markdown: string`
+
+### TelemetryEvent
+- `event_id: string`
+- `ts: string`
+- `type: string`
+- `snapshot_id?: string`
+- `thread_key?: string`
+- `properties?: object`
+
+---
+
+# Testing Strategy (Practical)
+## Test pyramid (recommended)
+1) **Pure unit tests** (template generation, ranking, key derivation) — most important
+2) **Storage integration tests** (IndexedDB CRUD) — moderate
+3) **DOM selector fixture tests** (HTML fixtures) — limited but useful
+4) **Manual smoke tests** on claude.ai — required before user pilots
+
+## Guardrails for tests
+- Avoid brittle end-to-end tests that depend on Claude DOM staying identical.
+- Prefer fixtures + fallback behavior tests.
+
+---
+
+# “Stop Conditions” During Build
+If the agent attempts any of the following, STOP:
+- introduce embeddings or vector DB
+- introduce cloud sync, auth, remote analytics
+- store full transcripts by default
+- add multi-platform abstraction layers
+- auto-capture without explicit confirmation
+
+These are not required for MVP validation and will distort learning.
+
+---
+
+# Definition of Done (Overall MVP)
+MVP is ready for user testing when:
+1) User can create a snapshot and save locally
+2) Related snapshot cards appear in some relevant contexts
+3) One-click loads snapshot into chat composer (no auto-send)
+4) Local telemetry records the continuity loop and can be exported
+5) User can delete individual snapshots and wipe all data easily
+
+---
