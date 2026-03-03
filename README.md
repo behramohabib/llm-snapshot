@@ -55,7 +55,7 @@ This extension is not on the Chrome Web Store. You received a link to a GitHub R
 1. Download the zip file from the release page and unzip it — you'll get a folder with a `manifest.json` at the root
 2. Open Chrome → `chrome://extensions`
 3. Enable **Developer mode** (toggle in the top-right corner)
-4. Click **Load unpacked** → select the unzipped folder
+4. Click **Load unpacked** → a folder picker opens. Navigate to the unzipped folder, **single-click it to highlight it** (do not double-click to open it), then click **Select Folder**
 5. Navigate to any Claude.ai conversation
 
 The **Create Snapshot** button will appear at the bottom-right corner of the page.
@@ -81,9 +81,9 @@ The **Create Snapshot** button will appear at the bottom-right corner of the pag
    - **Snapshot** — the markdown content itself. Edit freely.
 5. Click **Save** — the file downloads automatically
 
-**Where files go:** `Downloads/Snapshots/[domain]/[project]/[title-slug]-[tag]-[date].md`
+**Where files go:** Your system's default Downloads folder — typically `C:\Users\[your name]\Downloads\Snapshots\[domain]\[project]\[title-slug]-[tag]-[date].md` on Windows, or `~/Downloads/Snapshots/...` on Mac.
 
-Chrome will prompt you about download location on first use. You can point it anywhere — but pick a consistent location and stick with it. The folder structure is created automatically.
+Chrome will prompt you about download location on first use. You can point it anywhere — but pick a consistent location and stick with it. The folder structure inside `Snapshots/` is created automatically.
 
 ---
 
@@ -109,11 +109,21 @@ Claude auto-assigns domain, project, and tags when it generates a snapshot. You 
 
 **How `tags.md` works:**
 
-Every time you save a snapshot, the extension automatically writes a `tags.md` file to `Downloads/Snapshots/tags.md`. This file is a running list of every domain, project, and tag you've used across all snapshots. The extension reads it so Claude can suggest consistent values the next time you create a snapshot — keeping your taxonomy coherent over time without you having to remember what you called things.
+Every time you save a snapshot, the extension automatically writes a `tags.md` file to `Downloads/Snapshots/tags.md`. This file is a human-readable record of every domain, project, and tag you've used — useful for reference or cleanup. The extension stores the live registry in its own local database (IndexedDB), which is what actually powers the dropdown suggestions when you create a snapshot.
 
 `tags.md` is overwritten silently on every save. If Chrome is set to ask where to save each file, you'll see a download prompt for `tags.md` each time — just confirm the same location. To avoid this, set Chrome to download automatically: **Settings → Downloads → disable "Ask where to save each file"**.
 
 **If your taxonomy gets messy** (duplicate domains, inconsistent naming), you can use [Cowork](https://www.anthropic.com) — Anthropic's desktop agent — to clean up the `tags.md` file and rename files accordingly. This is optional and manual for now.
+
+---
+
+## Settings
+
+Click the extension icon → **Settings** tab.
+
+**Registry editor:** Shows all domains, projects, and tags stored in the dropdown registry. Click **×** next to any entry to remove it. This only affects future dropdown suggestions — existing snapshot files are not changed.
+
+**Restore from files:** If you reinstall Chrome, switch computers, or lose your local database for any reason, your snapshots still exist as `.md` files in your Downloads folder. Use **Select .md files…** to re-import them — the extension will reconstruct its database from the file contents. Select all your snapshot files (not `tags.md`) and click Open.
 
 ---
 
